@@ -1,0 +1,1 @@
+"""LogicLifeZen application package."""
