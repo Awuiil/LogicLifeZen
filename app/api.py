@@ -1,64 +1,109 @@
-from fastapi import FastAPI, Request, Body
-from typing import Any
+import asyncio
+import logging
+import sys
+from contextlib import asynccontextmanager
+
 import uvicorn
-import time
+from fastapi import FastAPI, HTTPException, Query, Request
+from pydantic import BaseModel
+
+from app.advisor import DressingAdvisor
+from app.config import get_settings
+from app.qweather import (
+    City,
+    CityNotFoundError,
+    DailyWeather,
+    DressingIndex,
+    JWTSigner,
+    NowWeather,
+    QWeatherClient,
+    QWeatherError,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class WeatherInfo(BaseModel):
+    now: NowWeather
+    today: DailyWeather
+    dressing_index: DressingIndex | None = None
+
+
+class WeatherGuideResponse(BaseModel):
+    location: City
+    weather: WeatherInfo
+    guide: str
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    signer = JWTSigner(settings.qweather_project_id, settings.qweather_key_id, settings.qweather_private_key)
+    app.state.qweather = QWeatherClient(settings.qweather_api_host, signer)
+    app.state.advisor = DressingAdvisor(
+        settings.llm_base_url, settings.llm_api_key, settings.llm_model, settings.llm_max_tokens
+    )
+    try:
+        yield
+    finally:
+        await app.state.qweather.aclose()
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Echo Service")
+    app = FastAPI(title="LogicLifeZen 天气穿衣指南", lifespan=lifespan)
 
     @app.get("/")
     async def root():
-        return {"message": "Echo service is running"}
+        return {"message": "service is running"}
 
-    # 🔹 Echo JSON
-    @app.post("/echo/json")
-    async def echo_json(payload: Any = Body(...)):
-        return {
-            "type": "json",
-            "echo": payload
-        }
+    @app.get("/weather", response_model=WeatherGuideResponse)
+    async def weather_guide(
+        request: Request,
+        location: str = Query(..., min_length=1, max_length=50, description="地名，如 北京、杭州西湖、Tokyo"),
+    ):
+        qw: QWeatherClient = request.app.state.qweather
+        advisor: DressingAdvisor = request.app.state.advisor
 
-    # 🔹 Echo 原始 body
-    @app.post("/echo/body")
-    async def echo_body(request: Request):
-        body = await request.body()
-        return {
-            "type": "raw",
-            "echo": body.decode(errors="ignore")
-        }
+        try:
+            city = await qw.lookup_city(location.strip())
+            now, today, index = await asyncio.gather(
+                qw.now(city.id), qw.today(city.id), qw.dressing_index(city.id)
+            )
+        except CityNotFoundError:
+            raise HTTPException(status_code=404, detail=f"未找到地点: {location}")
+        except QWeatherError as e:
+            logger.exception("QWeather request failed")
+            raise HTTPException(status_code=502, detail=str(e))
 
-    # 🔹 Echo headers
-    @app.get("/echo/headers")
-    async def echo_headers(request: Request):
-        return {
-            "type": "headers",
-            "echo": dict(request.headers)
-        }
+        try:
+            guide = await advisor.generate(city, now, today, index)
+        except Exception as e:
+            logger.exception("Dressing guide generation failed")
+            raise HTTPException(status_code=502, detail=f"穿衣指南生成失败: {e}")
 
-    # 🔹 Echo query
-    @app.get("/echo/query")
-    async def echo_query(request: Request):
-        return {
-            "type": "query",
-            "echo": dict(request.query_params)
-        }
-
-    # 🔹 middleware（日志）
-    @app.middleware("http")
-    async def log_requests(request: Request, call_next):
-        start = time.time()
-        response = await call_next(request)
-        duration = time.time() - start
-
-        print(f"{request.method} {request.url} - {duration:.4f}s")
-        return response
+        return WeatherGuideResponse(
+            location=city,
+            weather=WeatherInfo(now=now, today=today, dressing_index=index),
+            guide=guide,
+        )
 
     return app
 
 
+def check_config() -> None:
+    """启动前校验配置，出错时直接退出，避免 uvicorn 热重载进程卡住。"""
+    try:
+        settings = get_settings()
+        JWTSigner(settings.qweather_project_id, settings.qweather_key_id, settings.qweather_private_key)
+    except Exception as e:
+        print(f"\n[配置错误] {e}\n", file=sys.stderr)
+        sys.exit(1)
+
+
 def run():
+    check_config()
     uvicorn.run("app.api:create_app", factory=True, host="127.0.0.1", port=8000, reload=True)
+
 
 if __name__ == "__main__":
     run()
