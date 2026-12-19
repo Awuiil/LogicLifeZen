@@ -1,0 +1,24 @@
+# Local debugging on Windows (Docker Desktop's built-in Kubernetes):
+# Uses the image built locally with docker build, exposed via NodePort at http://localhost:30080
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - name: weather-agent
+    newName: weather-agent
+    newTag: dev
+patches:
+  - target: { kind: Deployment, name: weather-agent }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
+  - target: { kind: Service, name: weather-agent }
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: NodePort
+      - op: add
+        path: /spec/ports/0/nodePort
+        value: 30080

@@ -1,1 +1,1 @@
-"""LogicLifeZen application package."""
+"""LogicLifeZen - today's weather and dressing guide service."""
