@@ -1,0 +1,24 @@
+# Cloud deployment on Linux: REPLACE_ME_IMAGE is replaced with deploy.sh's IMAGE
+# Service is ClusterIP; to expose it, add an Ingress or switch to LoadBalancer per your cloud platform
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - name: weather-agent
+    newName: REPLACE_ME_IMAGE
+patches:
+  - target: { kind: Deployment, name: weather-agent }
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Always
+      # Private registry pull credentials, created by deploy.sh from REGISTRY_USER/REGISTRY_PASSWORD;
+      # if the Secret is missing, kubelet only warns and pulls anonymously, so public registries still work
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value:
+          - name: weather-agent-registry

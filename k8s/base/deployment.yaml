@@ -1,0 +1,52 @@
+# Depends on two Secrets (created by k8s-local.bat / deploy.sh from the local .env and private key, never committed):
+#   weather-agent-env          all variables from .env
+#   weather-agent-qweather-key QWeather Ed25519 private key, mounted as a file
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: weather-agent
+spec:
+  replicas: 1
+  template:
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        # Secret volume files get group 10001; with mode 0440 the non-root user can read the key
+        fsGroup: 10001
+      containers:
+        - name: app
+          image: weather-agent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: weather-agent-env
+          env:
+            # Override the local path from .env to point at the mounted Secret file
+            - name: QWEATHER_PRIVATE_KEY_PATH
+              value: /etc/weather-agent/ed25519-private.pem
+          volumeMounts:
+            - name: qweather-key
+              mountPath: /etc/weather-agent
+              readOnly: true
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: qweather-key
+          secret:
+            secretName: weather-agent-qweather-key
+            defaultMode: 0440

@@ -1,0 +1,10 @@
+__pycache__/
+.venv/
+.env
+*.pem
+.claude/
+.idea/
+.vscode/
+*.log
+dev.md
+k3s.yaml

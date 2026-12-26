@@ -1,0 +1,13 @@
+.git
+.venv
+.claude
+.idea
+.vscode
+**/__pycache__
+*.log
+.env
+.env.*
+*.pem
+k8s
+*.bat
+*.sh
